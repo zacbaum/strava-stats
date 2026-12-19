@@ -411,6 +411,11 @@ run_df = df[(df["type"] == "Run") & (df["distance"] > 0)].copy()
 run_df["pace_min_per_km"] = run_df["moving_time"] / 60 / (run_df["distance"] / 1000)
 run_df["year_str"] = run_df["year"].astype(int).astype(str)
 
+# Best efforts: each run's fastest 1k/5k/10k/half stretch, computed from the raw
+# recordings by import_export.py. Runs with no usable recording have no row
+# (distance_source is NaN) and fall back to whole-run pace in the PR cards.
+run_df = run_df.join(pd.read_csv("best_efforts.csv").set_index("id"), on="id")
+
 # Discrete year-color map for the run efficiency scatter
 year_palette = px.colors.qualitative.Plotly
 sorted_years = sorted(run_df["year"].dropna().astype(int).unique())
@@ -515,11 +520,30 @@ def _fastest_in_band(min_dist, max_dist):
         return None
     return band.loc[band['pace_min_per_km'].idxmin()]
 
+# Fastest 5K / 10K come from best efforts: the quickest stretch of that distance
+# inside any run, so a fast 10k counts towards the 5K record. Runs without a
+# usable recording keep the old rule: whole-run pace, if the run is in the band.
+EFFORT_CARDS = {5000: ('best_5k_s', 4000, 6000), 10000: ('best_10k_s', 9000, 11000)}
+
+def _effort_times(target_m):
+    col, lo, hi = EFFORT_CARDS[target_m]
+    recorded = run_df['distance_source'].notna()
+    eff = run_df[recorded & run_df[col].notna()].assign(effort_s=lambda d: d[col])
+    fb = run_df[~recorded & run_df['distance'].between(lo, hi) & (run_df['moving_time'] > 0)]
+    fb = fb.assign(effort_s=fb['moving_time'] * target_m / fb['distance'])
+    out = pd.concat([eff, fb])
+    out['pace_min_per_km'] = out['effort_s'] / 60 / (target_m / 1000)
+    return out
+
+def _fastest_effort(target_m):
+    times = _effort_times(target_m)
+    return None if times.empty else times.loc[times['effort_s'].idxmin()]
+
 pr_longest_run = _longest_by_type('Run')
 pr_longest_ride = _longest_by_type('Ride')
 pr_longest_hike = _longest_by_type('Hike')
-pr_fastest_5k = _fastest_in_band(4000, 6000)
-pr_fastest_10k = _fastest_in_band(9000, 11000)
+pr_fastest_5k = _fastest_effort(5000)
+pr_fastest_10k = _fastest_effort(10000)
 pr_fastest_long = _fastest_in_band(15000, 1e9)
 
 # Hardest session by TRIMP (training load) — duration-aware unlike raw HR.
@@ -543,8 +567,16 @@ def _yearly_best_pace(min_dist, max_dist):
     out['year'] = out['year'].astype(int)
     return out
 
-pace_progression_5k = _yearly_best_pace(4000, 6000)
-pace_progression_10k = _yearly_best_pace(9000, 11000)
+def _yearly_best_effort(target_m):
+    times = _effort_times(target_m)
+    if times.empty:
+        return None
+    out = times.groupby('year')['pace_min_per_km'].min().reset_index()
+    out['year'] = out['year'].astype(int)
+    return out
+
+pace_progression_5k = _yearly_best_effort(5000)
+pace_progression_10k = _yearly_best_effort(10000)
 pace_progression_long = _yearly_best_pace(15000, 1e9)
 
 #######################
@@ -1294,6 +1326,16 @@ def _fmt_pace(row):
     return (f"{_format_pace(row['pace_min_per_km'])} /km",
             f"{row['distance']/1000:.2f} km in {_format_duration(row['moving_time'])} on {row['date']}")
 
+def _fmt_effort(row, target_m):
+    if row is None:
+        return ("—", "")
+    value = f"{_format_pace(row['pace_min_per_km'])} /km"
+    if pd.isna(row['distance_source']):  # no recording: whole-run pace
+        return (value, f"{row['distance']/1000:.2f} km in {_format_duration(row['moving_time'])} "
+                       f"on {row['date']}")
+    within = f" within a {row['distance']/1000:.2f} km run" if row['distance'] > 1.05 * target_m else ""
+    return (value, f"{target_m // 1000}K in {_format_duration(row['effort_s'])}{within} on {row['date']}")
+
 def _fmt_steepest(row):
     if row is None:
         return ("—", "")
@@ -1361,9 +1403,9 @@ prs_with_sparks = [
     ("🏃 Longest Run", *_fmt_longest(pr_longest_run), dist_spark_run),
     ("🚴 Longest Ride", *_fmt_longest(pr_longest_ride), None),
     ("🥾 Longest Hike", *_fmt_longest(pr_longest_hike, include_vert=True), dist_spark_hike),
-    ("⚡ Fastest 5K", *_fmt_pace(pr_fastest_5k),
+    ("⚡ Fastest 5K", *_fmt_effort(pr_fastest_5k, 5000),
      _pace_sparkline(pace_progression_5k, SERIES["rolling_7"])),
-    ("⚡ Fastest 10K", *_fmt_pace(pr_fastest_10k),
+    ("⚡ Fastest 10K", *_fmt_effort(pr_fastest_10k, 10000),
      _pace_sparkline(pace_progression_10k, SERIES["rolling_28"])),
     ("⚡ Fastest Long Run", *_fmt_pace(pr_fastest_long),
      _pace_sparkline(pace_progression_long, SERIES["rolling_365"])),
