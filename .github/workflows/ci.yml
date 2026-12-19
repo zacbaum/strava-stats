@@ -27,7 +27,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Syntax check
-        run: python -m py_compile app.py get_data.py build_static.py
+        run: python -m py_compile app.py get_data.py build_static.py import_export.py
 
       - name: Import smoke test (builds all figures + layout)
         run: python -c "import app; print('imported OK; current_form=', round(app.current_form, 2))"

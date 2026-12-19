@@ -1,0 +1,8 @@
+# Where you were, for import_export.py. Strava's bulk export only has UTC start
+# times, so local time (day / weekday / hour in the dashboard) comes from here.
+# Each row: from this UTC moment onwards, you were in this IANA timezone.
+# Add a row for every trip that crosses a timezone before importing; the import
+# cross-checks rows against GPS, watch clock offsets and activity names.
+from_utc,timezone,note
+2026-09-01 00:00,Europe/London,Back in the UK (first exported activity Sep 2)
+2026-12-16 18:00,America/Toronto,Flew to Toronto Dec 16 and landed that evening

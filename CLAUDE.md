@@ -9,6 +9,8 @@ A personal Strava training dashboard deployed on Render. Pulls activity data dai
 | `app.py` | Dash app. ~1700 LOC organised into `#######################` section blocks: imports, config, data prep, model, metrics, layouts, callback |
 | `get_data.py` | Strava API fetcher. `FORCE_REFRESH=true` env var bypasses the existing-id skip to backfill new columns across all activities |
 | `activities.csv` | Raw activity data, 2020–present. Includes `summary_polyline`, `timezone`, `location_*` columns |
+| `import_export.py` | Imports new activities from a Strava bulk-export zip (how new data arrives now the API is paywalled). Dry run by default; `--write` updates `activities.csv` |
+| `travel_timeline.csv` | Where the athlete was, from each UTC moment onwards (IANA timezone). The export is UTC-only, so the import takes local time from here |
 | `assets/style.css` | Inter font + card hover styling (auto-loaded by Dash) |
 | `requirements.txt` | pandas, numpy, plotly, dash, dash-bootstrap-components, requests, python-dotenv, pytz |
 | `render.yaml` | Render deploy config |
@@ -27,6 +29,10 @@ FORCE_REFRESH=true PYTHONIOENCODING=utf-8 python get_data.py
 # Incremental pull (what the cron runs)
 python get_data.py
 
+# Import a Strava bulk export (add new trips to travel_timeline.csv first)
+python import_export.py ~/Downloads/export_123.zip           # dry run: report + checks
+python import_export.py ~/Downloads/export_123.zip --write   # then: python build_static.py
+
 # Run the dashboard locally
 python app.py   # serves on http://0.0.0.0:10000
 ```
@@ -39,6 +45,7 @@ python app.py   # serves on http://0.0.0.0:10000
 - **Global filter dropdown** (top of trend section): controls only the 4 filter-aware charts (fitness, rolling, heatmap, cumulative). Pies/PRs/KPIs always show full history. Defaults to "Past Year".
 - **Map**: 270 routes rendered as two passes (warm base + heat overlay) for log-like saturation. Activity-weighted home centring + dynamic zoom. Region cluster circles fade out past zoom 6.5.
 - **Date range**: no hardcoded cutoffs. Data flows the full 2020–present span everywhere; the dropdown handles time windowing.
+- **Bulk-export import** (`import_export.py`): reads the zip directly, adds only ids not already in the CSV, and refuses to write if any existing row would change. Ids missing from the export are reported, never deleted. Local time comes from `travel_timeline.csv`, cross-checked against FIT watch-clock offsets and GPS start longitude (errors that block `--write`: usually a trip missing from the timeline) and Strava's Morning/Lunch/Afternoon/Evening/Night names (warnings only, because watch auto-detected walks sometimes get named by a stale clock). Routes are rebuilt from the raw GPX/TCX/FIT files, simplified to Strava's own ~350-point `summary_polyline` density; the athlete has no privacy zones, so raw starts match what the API published. `kilojoules` is left empty (export units unverified; the app doesn't use it), and average HR comes in whole bpm.
 
 ## Conventions
 
@@ -61,4 +68,4 @@ python app.py   # serves on http://0.0.0.0:10000
 - **Google Maps Timeline integration**: not started. Google killed API access in 2024; would require user to export via Google Takeout and a parser would read the JSON. Discussed, not pursued.
 - **`comparative_stats_df` "Overall"** uses the full unfiltered dataset; could optionally tie to the global filter dropdown.
 - **Pace-at-150bpm narrative insight** currently shows the user as slower vs prior year — real signal, not a bug.
-- **Strava API access after the premium trial ends**: since June 30 2026, Standard-tier API access (including this repo's `get_data.py` cron) requires a paid Strava subscription; Strava's MCP connector is subscriber-only too. The dashboard itself needs no API — `activities.csv` is committed and complete to date — but the daily cron will start failing once the subscription lapses (disable `.github/workflows/update_data.yml` at that point, or expect noisy failures). Agreed plan, deliberately not built yet: relay new activities through intervals.icu (free Extended-tier Strava partner; athlete needs no subscription) and rewrite `get_data.py` against intervals.icu's free personal API (API-key auth, two new repo secrets); optionally upgrade later to HealthFit → intervals.icu to remove Strava from the pipeline entirely. Free intervals.icu syncs new activities only — fine, history is already in the CSV. New-activity route polylines would need a per-activity FIT/GPX fetch + encode in the cron. If resubscribing instead: migrate the base URL to `https://www.api-v3.strava.com` before June 1 2027.
+- **Strava API access after the premium trial ends**: since June 30 2026, Standard-tier API access (including this repo's `get_data.py` cron) requires a paid Strava subscription; Strava's MCP connector is subscriber-only too. The subscription has lapsed: the API has returned `403 Application Inactive` since about Sep 2026. The cron still runs every 3h, but `get_data.py` stops at the 403 without touching the CSV (the deletion check never fires), and the workflow still rebuilds `docs/` so date-relative numbers stay current. New activities now arrive via `import_export.py` from Strava's bulk export (first import Dec 19 2026, covering Sep 2 – Dec 19). Automated alternative, agreed plan, deliberately not built yet: relay new activities through intervals.icu (free Extended-tier Strava partner; athlete needs no subscription) and rewrite `get_data.py` against intervals.icu's free personal API (API-key auth, two new repo secrets); optionally upgrade later to HealthFit → intervals.icu to remove Strava from the pipeline entirely. Free intervals.icu syncs new activities only — fine, history is already in the CSV. New-activity route polylines would need a per-activity FIT/GPX fetch + encode in the cron. If resubscribing instead: migrate the base URL to `https://www.api-v3.strava.com` before June 1 2027.
